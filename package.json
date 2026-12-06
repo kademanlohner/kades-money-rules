@@ -1,0 +1,17 @@
+{
+  "name": "kades-money-rules",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Kade's Money Rules: private personal finance and accountability app (Cloudflare Workers + D1).",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "test": "node test.js"
+  },
+  "dependencies": {
+    "@simplewebauthn/server": "^14.1.0"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  }
+}
