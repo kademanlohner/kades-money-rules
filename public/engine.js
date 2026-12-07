@@ -81,7 +81,7 @@ const KMR = (() => {
       essentials: { perWeek: null },
       allowance: { amount: null, fundedOn: null },
       checkins: [], purchases: [], txns: [], history: [], weekly: [], returns: [],
-      settings: { textSize: 21, readAloud: true, voice: true, reminderTime: '20:00', quietStart: '22:00', quietEnd: '08:00', weeklyReview: true },
+      settings: { textSize: 21, readAloud: true, voice: true, morningOn: true, morningTime: '09:00', reminderTime: '20:00', quietStart: '22:00', quietEnd: '08:00', weeklyReview: true },
       ui: { screen: 'home', stack: [], wiz: null }
     };
   }
@@ -448,6 +448,47 @@ const KMR = (() => {
     return state.txns.filter(t => t.date >= from && ((t.kind === 'purchase' && t.purpose === 'unknown') || t.kind === 'unclassified'));
   }
 
+
+  /* ---------- daily and weekly goals (tracked from what you already do) ---------- */
+  function dailyGoals(state, today) {
+    const ci = state.checkins.find(c => c.date === today);
+    const rev = reviewItems(state, today).length;
+    const soon = state.bills.filter(b => b.status !== 'paid' && b.status !== 'scheduled' && isDate(b.dueDate) && daysBetween(today, b.dueDate) <= 1);
+    const optToday = state.txns.filter(t => t.date === today && t.kind === 'purchase' && t.purpose === 'optional');
+    const ovToday = state.purchases.filter(p => dateInTZ(p.at) === today && p.status === 'override');
+    const missed = optToday.length > 0 || ovToday.length > 0 || !!(ci && ci.followed === 'not-fully');
+    const g = [
+      { id: 'nowants', text: 'No optional spending today', state: missed ? 'missed' : ci && ci.followed === 'yes' ? 'done' : 'open', note: missed ? 'Recorded. Tomorrow is a new day.' : ci ? '' : 'Ask "Can I buy this?" before buying anything.', go: 'buy' },
+      { id: 'labels', text: 'Label new bank items', state: rev ? 'open' : 'done', note: rev ? `${rev} waiting` : '', go: 'review' },
+      { id: 'bills', text: 'Check bills due today or tomorrow', state: soon.length ? 'open' : 'done', note: soon.length ? soon.map(b => b.name).join(', ') : '', go: soon.length ? 'bill' : null, id2: soon.length ? soon[0].id : null },
+      { id: 'checkin', text: 'Do your evening check-in', state: ci ? 'done' : 'open', note: '', go: 'checkin' }
+    ];
+    return { goals: g, done: g.filter(x => x.state === 'done').length, total: g.length };
+  }
+  function weeklyGoals(state, today) {
+    const ws = weekStart(today); const rsd = state.reset && state.reset.startDate; const from = rsd && rsd > ws && rsd <= today ? rsd : ws; const daysSoFar = daysBetween(from, today) + 1;
+    const cis = state.checkins.filter(c => c.date >= from && c.date <= today);
+    const onPlan = cis.filter(c => c.followed === 'yes').length;
+    const week = state.txns.filter(t => t.date >= ws && t.date <= today && t.kind === 'purchase' && isNum(t.amount));
+    const sumP = p => r2(week.filter(t => t.purpose === p).reduce((a, t) => a + t.amount, 0));
+    const refunds = 0;
+    const optional = sumP('optional'), essential = sumP('essential');
+    const pw = state.essentials && state.essentials.perWeek;
+    const overdue = state.bills.filter(b => b.status === 'unpaid' && isDate(b.dueDate) && b.dueDate < today);
+    const weeklyDone = state.weekly.some(w => w.date >= ws);
+    const strict = resetInfo(state, today).strict;
+    const last = state.weekly[0] || null;
+    const g = [
+      { id: 'checkins', text: 'Check in every day', state: cis.length >= daysSoFar ? 'done' : 'open', note: `${cis.length} of ${daysSoFar} days so far` },
+      { id: 'onplan', text: 'Follow your plan every day', state: onPlan >= daysSoFar ? 'done' : 'open', note: `${onPlan} of ${daysSoFar} days on plan` },
+      { id: 'optional', text: strict ? '$0 on optional things' : 'Optional things only from your allowance', state: strict ? (optional === 0 ? 'done' : 'missed') : 'open', note: strict ? (optional === 0 ? 'On track' : `${money(optional)} recorded this week`) : `${money(optional)} this week` },
+      { id: 'essentials', text: 'Essentials within your weekly amount', state: isNum(pw) ? (essential <= pw ? 'done' : 'missed') : 'open', note: isNum(pw) ? `${money(essential)} of ${money(pw)}` : 'Set your weekly essentials amount first.', go: isNum(pw) ? null : 'essentials' },
+      { id: 'bills', text: 'Every necessary bill paid on time', state: overdue.length ? 'open' : 'done', note: overdue.length ? `${overdue.length} to check` : 'On track', go: overdue.length ? 'bill' : null, id2: overdue.length ? overdue[0].id : null },
+      { id: 'weekly', text: 'Saturday money check', state: weeklyDone ? 'done' : 'open', note: weeklyDone ? 'Done' : 'Saturday', go: 'weekly' }
+    ];
+    return { goals: g, done: g.filter(x => x.state === 'done').length, total: g.length, priority: last ? last.priority : null, priorityFor: last ? (last.date < ws ? 'This week' : 'Next week') : null, refunds };
+  }
+
   /* ---------- debts ---------- */
   function debtPlan(state) {
     const debts = state.accounts.filter(a => DEBT_TYPES.includes(a.type) && a.owner === 'personal');
@@ -543,7 +584,7 @@ const KMR = (() => {
     billView, markBillPaid, advanceDue, moneyPicture, billFunding,
     ESSENTIAL, OPTIONAL, NEED_LABEL, checkPurchase, waitView, emergencyTotal,
     mergeImport, applyFeed, matchTransfers, reviewItems, guessType, spentTotal, earnedTotal, incomeKindLabel, EARNED,
-    debtPlan, planPayment, goalProgress, daysOnPlan, nextAction
+    debtPlan, planPayment, goalProgress, daysOnPlan, nextAction, dailyGoals, weeklyGoals
   };
 })();
 if (typeof module !== 'undefined') module.exports = KMR;

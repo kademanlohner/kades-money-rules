@@ -248,5 +248,25 @@ function base() {
   const s2 = K.blankState(); s2.reset.startDate = '2026-12-01'; K.applyFeed(s2, feed);
   t('next action asks to check new account', /New account found/.test(K.nextAction(s2, '2026-12-06', now).text));
 }
+
+// 17. Daily and weekly goals
+{
+  const s = K.blankState(); s.reset.startDate = '2026-12-06'; s.essentials.perWeek = 150;
+  let d = K.dailyGoals(s, '2026-12-07');
+  t('daily goals start open, nothing marked missed', d.goals.find(g => g.id === 'nowants').state === 'open' && d.goals.find(g => g.id === 'checkin').state === 'open', d);
+  s.checkins.push({ date: '2026-12-07', followed: 'yes' });
+  d = K.dailyGoals(s, '2026-12-07');
+  t('check-in "yes" completes no-wants + check-in', d.goals.find(g => g.id === 'nowants').state === 'done' && d.goals.find(g => g.id === 'checkin').state === 'done');
+  s.txns.push({ date: '2026-12-07', amount: 20, kind: 'purchase', purpose: 'optional' });
+  d = K.dailyGoals(s, '2026-12-07');
+  t('optional purchase marks today missed (recorded, kind wording)', d.goals.find(g => g.id === 'nowants').state === 'missed' && /new day/.test(d.goals.find(g => g.id === 'nowants').note));
+  s.txns.push({ date: '2026-12-07', amount: 60, kind: 'purchase', purpose: 'essential' });
+  const w = K.weeklyGoals(s, '2026-12-07');
+  t('weekly: essentials within amount', w.goals.find(g => g.id === 'essentials').state === 'done' && w.goals.find(g => g.id === 'essentials').note === '$60 of $150', w.goals);
+  t('weekly: optional $ shown during reset', w.goals.find(g => g.id === 'optional').state === 'missed');
+  t('weekly: check-ins counted from reset start (not before)', w.goals.find(g => g.id === 'checkins').note === '1 of 1 days so far', w.goals.find(g => g.id === 'checkins'));
+  const s2 = K.blankState(); s2.reset.startDate = '2026-12-06';
+  t('weekly: missing essentials amount asks to set it, never assumes', K.weeklyGoals(s2, '2026-12-07').goals.find(g => g.id === 'essentials').state === 'open');
+}
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

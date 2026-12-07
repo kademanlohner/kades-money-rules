@@ -120,8 +120,16 @@ async function enterReal(screen) {
   real = real || K.blankState(); S = real;
   if (screen) { S.ui.screen = screen; S.ui.params = {}; S.ui.stack = []; }
   else if (['loading', 'setup', 'login', 'welcome', 'offline', 'recoveryShow'].includes(S.ui.screen)) { S.ui.screen = 'home'; S.ui.stack = []; }
-  render(); await pull(); await loadFeed();
+  render(); await pull(); await loadFeed(); routeHash();
 }
+function routeHash() {
+  const h = (location.hash || '').slice(1); if (!h) return;
+  try { history.replaceState(null, '', location.pathname); } catch (e) { }
+  if (h === 'buy' || h === 'checkin') return navTo(h);
+  if (h === 'goals') return go('goalsToday', {}, false);
+  if (h === 'weekly') return go('weekly', {}, false);
+}
+window.addEventListener('hashchange', () => { if (prefs.slot === 'real' && auth.loggedIn) routeHash(); });
 function onSignedOut() {
   auth.loggedIn = false;
   if (prefs.slot === 'real') { S = K.blankState(); S.ui.screen = 'login'; render(); }
@@ -295,6 +303,8 @@ function doGo(target, id) {
   if (target === 'resume') return resumeWiz();
   if (target === 'acctSetup' && id) { const a = S.accounts.find(x => x.id === id); if (a) return startWiz('acctSetup', { ...a }, { editId: id }); }
   if (target === 'review') return go('review', {});
+  if (target === 'buy') return navTo('buy');
+  if (target === 'bill' && !id) return go('bills', {});
   if (target === 'newAccount') return startWiz('account', { owner: 'personal' });
   if (target === 'reset') return startWiz('reset', {});
   if (target === 'checkin') return startCheckin();
@@ -836,11 +846,12 @@ WZ.allowance = {
 WZ.reminders = {
   title: 'Reminder times', summary: true, finishLabel: 'Save',
   steps: [
+    { key: 'morningTime', type: 'time', short: 'Morning goals time', q: 'What time should I show you today\'s goals?', help: 'One short morning reminder.' },
     { key: 'reminderTime', type: 'time', short: 'Check-in time', q: 'What time should I remind you to check in?', help: 'Evening works well for most people.' },
     { key: 'quietStart', type: 'time', short: 'Quiet from', q: 'Quiet hours start at?' },
     { key: 'quietEnd', type: 'time', short: 'Quiet until', q: 'Quiet hours end at?' }
   ],
-  finish(d) { Object.assign(S.settings, d); log('settings', `Reminder time ${d.reminderTime}, quiet ${d.quietStart}–${d.quietEnd}`); return { screen: 'settings' }; }
+  finish(d) { Object.assign(S.settings, d); log('settings', `Reminders: morning ${d.morningTime}, check-in ${d.reminderTime}, quiet ${d.quietStart}–${d.quietEnd}`); return { screen: 'settings' }; }
 };
 
 /* ================= screens ================= */
@@ -889,7 +900,9 @@ SCREENS.home = () => {
     <button class="btn big alt" data-act="nav" data-to="money"><span class="ri b" style="width:48px;height:48px;border-radius:12px;display:grid;place-items:center">${ic('wallet')}</span>MY MONEY</button>
     <section class="card c-blue"><div class="chead">${ic('env')}Money protected ${pic.status === 'unknown' ? tag('yellow', 'Needs checking') : pic.status === 'shortfall' ? tag('yellow', 'Short') : tag('green', 'Verified')}</div>${prot}${bl}
       <button class="btn alt" data-act="${pic.status === 'unknown' ? 'fixMissing' : 'go'}" data-to="protected">${pic.status === 'unknown' ? 'Fix this' : 'See details'}${ic('next')}</button></section>
-    <section class="card"><div class="chead">${ic('up')}My progress ${tag('purple', `${K.daysOnPlan(S)} days on plan`)}</div>${prog}</section>` };
+    <section class="card"><div class="chead">${ic('up')}My progress ${tag('purple', `${K.daysOnPlan(S)} days on plan`)}</div>
+      ${(() => { const dg = K.dailyGoals(S, t), wg = K.weeklyGoals(S, t); return `<dl class="kv"><dt>Today's goals</dt><dd>${dg.done} of ${dg.total} done</dd><dt>This week</dt><dd>${wg.done} of ${wg.total} on track</dd></dl><button class="btn b-purple" data-act="go" data-to="goalsToday">${ic('list')}My goals${ic('next')}</button>`; })()}
+      ${prog}</section>` };
 };
 
 SCREENS.wiz = wizScreen;
@@ -946,6 +959,7 @@ SCREENS.money = () => {
     ${rowBtn('go', 'data-to="spending"', 'b', 'list', 'Spending record', 'What I spent')}
     ${rowBtn('go', 'data-to="wait"', 'y', 'pause', 'WAIT list', `${waiting} waiting`)}
     ${!rs.strict ? rowBtn('go', 'data-to="allowance"', 'b', 'wallet', 'Allowance', S.allowance.amount !== null ? money(S.allowance.amount) : 'Not funded') : ''}
+    ${rowBtn('go', 'data-to="goalsToday"', 'p', 'list', "Today's and this week's goals", (() => { const dg = K.dailyGoals(S, today()); return dg.done + ' of ' + dg.total + ' done today'; })())}
     ${rowBtn('go', 'data-to="weekly"', 'p', 'list', 'Weekly money check', 'Saturday review')}
     ${rowBtn('go', 'data-to="rules"', 'p', 'list', 'My rules', 'Reset and WAIT rules')}
     ${rowBtn('go', 'data-to="history"', 'p', 'list', 'History', 'Changes and records')}
@@ -1131,7 +1145,9 @@ SCREENS.weekly = () => {
   const g = S.goals.find(x => x.main) || S.goals[0]; const pr = g ? K.goalProgress(g) : null;
   const dp = K.debtPlan(S);
   const done = S.weekly.find(w => w.date >= ws);
+  const wg = K.weeklyGoals(S, t);
   return { title: 'Weekly money check', html: `<h2>Weekly money check</h2>
+    <p class="lead say">Goals this week: ${wg.done} of ${wg.total} on track.</p>${wg.goals.map(goalRow).join('')}
     <section class="card c-blue"><h3>${ic('env')} Necessary bills this week</h3><ul class="list">${next7.map(b => `<li><span class="grow">${esc(b.name)} · ${esc(K.billView(b, t).when)}</span><span class="amt">${money(b.amount)}</span></li>`).join('') || '<li class="soft">None in the next 7 days.</li>'}</ul></section>
     <section class="card c-red"><h3>${ic('stop')} Outside the plan this week</h3><p class="say">${outside.length ? outside.length + ' time' + (outside.length === 1 ? '' : 's') + '. Recorded and resumed.' : 'None recorded.'}</p></section>
     <section class="card c-green"><h3>${ic('up')} Progress</h3><p class="say">${g ? esc(g.name) + ': ' + (pr === null ? 'Needs checking' : Math.round(pr * 100) + '%') : 'No goal yet.'}</p><p class="say">Debt owed: ${money(dp.total)}</p><p class="say">${K.daysOnPlan(S)} days on plan.</p></section>
@@ -1165,15 +1181,15 @@ SCREENS.settings = () => {
   const remErr = subs.map(x => x.last_error).filter(Boolean)[0];
   const remOn = S.settings.remindersOn && push2.subscribed;
   return { title: 'Settings', html: `<h2>Settings</h2>
-    ${installEvt ? `<button class="btn b-green" data-act="install">${ic('down')}Install the app on this device</button>` : ''}
+    ${installEvt ? `<button class="btn b-green" data-act="install">${ic('down')}Install the app on this device</button>` : (window.matchMedia && matchMedia('(display-mode: standalone)').matches ? '' : `<div class="card c-blue"><h3>${ic('down')} Put the app on your home screen</h3><p class="say">In Chrome, tap the 3 dots ⋮ at the top right. Then tap <b>Add to home screen</b> and <b>Install</b>.</p></div>`)}
     <section class="card"><h3>Text size</h3><p style="font-size:${S.settings.textSize}px">Sample: Your bill money is assigned.</p><div class="row2"><button class="btn alt" data-act="text" data-v="-1" aria-label="Smaller text">A−</button><button class="btn alt" data-act="text" data-v="1" aria-label="Bigger text">A+</button></div><p class="small soft">Now ${S.settings.textSize} px.</p></section>
     <section class="card ${remOn ? (remErr ? 'c-yellow' : 'c-green') : 'c-yellow'}"><h3>${ic(remOn ? 'check' : 'pause')} Reminders</h3>
       ${demo ? '<p class="say">Reminders work with your real data, not the demo.</p>' : !push2.supported ? '<p class="say">This browser cannot show reminders. Use Chrome on Android and install the app.</p>' :
       `<p class="say"><b>${remOn ? 'On' : 'Off'}.</b> ${remOn ? (remErr ? esc(remErr) : lastOk ? 'Last reminder delivered ' + esc(niceTime(lastOk)) + '.' : 'Tap Test to check it works.') : 'Turn on to get one evening check-in reminder.'}</p>
-      <dl class="kv"><dt>Check-in time</dt><dd>${esc(S.settings.reminderTime)}</dd><dt>Quiet hours</dt><dd>${esc(S.settings.quietStart)}–${esc(S.settings.quietEnd)}</dd><dt>Saturday review</dt><dd>${S.settings.weeklyReview ? 'On' : 'Off'}</dd></dl>
+      <dl class="kv"><dt>Morning goals</dt><dd>${S.settings.morningOn !== false ? esc(S.settings.morningTime || '09:00') : 'Off'}</dd><dt>Check-in time</dt><dd>${esc(S.settings.reminderTime)}</dd><dt>Quiet hours</dt><dd>${esc(S.settings.quietStart)}–${esc(S.settings.quietEnd)}</dd><dt>Saturday review</dt><dd>${S.settings.weeklyReview ? 'On' : 'Off'}</dd></dl>
       ${remOn ? `<button class="btn alt" data-act="testPush">Send a test reminder</button><button class="btn alt" data-act="remOff">Turn reminders off</button>` : `<button class="btn b-green" data-act="remOn">${ic('check')}Turn reminders on</button>`}
-      <button class="btn alt" data-act="editAll" data-w="reminders">${ic('edit')}Change times</button><button class="btn alt" data-act="toggleWeekly">${S.settings.weeklyReview ? 'Turn Saturday review off' : 'Turn Saturday review on'}</button>
-      <p class="small soft">One reminder a day at most. No extra follow-ups. Reminders never show money details.</p>`}</section>
+      <button class="btn alt" data-act="editAll" data-w="reminders">${ic('edit')}Change times</button><button class="btn alt" data-act="toggleMorning">${S.settings.morningOn !== false ? 'Turn morning goals reminder off' : 'Turn morning goals reminder on'}</button><button class="btn alt" data-act="toggleWeekly">${S.settings.weeklyReview ? 'Turn Saturday review off' : 'Turn Saturday review on'}</button>
+      <p class="small soft">At most a morning and an evening reminder. No extra follow-ups. Reminders never show money details.</p>`}</section>
     <section class="card"><h3>Read aloud</h3><p class="say">Tap Read at the top of any screen. You can pause and replay.</p><p class="small soft">${'speechSynthesis' in window ? 'Available.' : 'Not available on this device.'}</p></section>
     <section class="card"><h3>Voice entry</h3><p class="say">${V.d ? (V.denied ? 'Voice is off. You can type.' : S.settings.voiceOK ? 'Tap Speak next to a question. Amounts are always confirmed.' : 'Tap Speak next to a question to start.') : 'Voice entry is not available in this browser. Typing always works.'}</p>
       ${V.d && !V.denied ? `<button class="btn alt" data-act="toggleVoice">${S.settings.voice ? 'Turn voice entry off' : 'Turn voice entry on'}</button>` : ''}</section>
@@ -1199,6 +1215,22 @@ SCREENS.copy = p => ({ title: 'Copy your file', html: `<h2>Copy your file</h2><p
 
 
 /* ---------- Stage 2 screens ---------- */
+const GSTATE = { done: ['green', 'check', 'Done'], open: ['yellow', 'pause', 'Not yet'], missed: ['red', 'stop', 'Outside plan'] };
+function goalRow(g) {
+  const [c, i, w] = GSTATE[g.state];
+  const inner = `<span class="ri ${c[0]}">${ic(i)}</span><span class="grow">${esc(g.text)}${g.note ? `<small>${esc(g.note)}</small>` : ''}<span style="display:flex;margin-top:6px">${tag(c, w)}</span></span>`;
+  return g.go && g.state !== 'done' ? `<button class="rowbtn" data-act="go" data-to="${esc(g.go)}" data-id="${esc(g.id2 || '')}">${inner}${ic('next')}</button>` : `<div class="rowbtn" style="cursor:default">${inner}</div>`;
+}
+SCREENS.goalsToday = () => {
+  const t = today(); const d = K.dailyGoals(S, t); const w = K.weeklyGoals(S, t);
+  return { title: 'My goals', html: `<h2>Today's goals</h2><p class="lead say">${d.done} of ${d.total} done.</p>
+    ${d.goals.map(goalRow).join('')}
+    <h2 style="margin-top:22px">This week's goals</h2><p class="lead say">${w.done} of ${w.total} on track.</p>
+    ${w.priority ? `<div class="card c-purple"><div class="chead">${ic('list')}${esc(w.priorityFor)}'s priority</div><p class="lead say">${esc(w.priority)}</p></div>` : ''}
+    ${w.goals.map(goalRow).join('')}
+    ${moreBox('How goals work', '<p>The app checks these by itself from your check-ins, bank items, and bills. You do not tick them.</p><p>A missed day is recorded, never erased, and never punished. Your total days on plan always stay.</p>')}` };
+};
+
 const connected = () => S.accounts.some(a => a.connected);
 SCREENS.loading = () => ({ title: "Kade's Money Rules", noBack: true, html: '<p class="lead">Opening…</p>' });
 SCREENS.offline = () => ({ title: "Kade's Money Rules", noBack: true, html: `<div class="card c-yellow"><p class="lead say">You are offline.</p><p class="say">Connect to the internet, then try again.</p></div><button class="btn" data-act="retryAuth">Try again</button><button class="btn alt" data-act="startDemo">Look at the demo</button>` });
@@ -1393,6 +1425,7 @@ const A = {
   labelLater: () => navTo('home'),
   remOn: () => enableReminders(), remOff: () => disableReminders(),
   testPush: async () => { const r = await apiCall('POST', '/push/test', {}); toast(r.ok && r.data.sent ? 'Test sent. Check your notifications.' : 'The test did not send. Try turning reminders off and on.'); setTimeout(() => pushState().then(render), 4000); },
+  toggleMorning: () => { S.settings.morningOn = S.settings.morningOn === false; save(); render(); },
   toggleWeekly: () => { S.settings.weeklyReview = !S.settings.weeklyReview; save(); render(); },
   install: async () => { if (!installEvt) return; installEvt.prompt(); try { await installEvt.userChoice; } catch (e) { } installEvt = null; render(); },
   voiceAllow: () => { S.settings.voiceOK = true; save(); back(); toast('Tap Speak again to start.'); },
@@ -1438,7 +1471,7 @@ const A = {
     const w = el.dataset.w, id = el.dataset.id;
     if (w === 'payday') return startWiz('payday', { ...S.income }, { summary: true });
     if (w === 'essentials') return startWiz('essentials', { ...S.essentials });
-    if (w === 'reminders') return startWiz('reminders', { reminderTime: S.settings.reminderTime, quietStart: S.settings.quietStart, quietEnd: S.settings.quietEnd }, { summary: true });
+    if (w === 'reminders') return startWiz('reminders', { morningTime: S.settings.morningTime || '09:00', reminderTime: S.settings.reminderTime, quietStart: S.settings.quietStart, quietEnd: S.settings.quietEnd }, { summary: true });
     if (w === 'allowance') return startWiz('allowance', {});
     const coll = { reserve: 'reserves', goal: 'goals' }[w];
     const src = S[coll].find(x => x.id === id); if (src) startWiz(w, { ...src }, { editId: id, summary: true });

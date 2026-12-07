@@ -259,9 +259,10 @@ async function pushAll(env, kind, host) {
   return { sent: ok, total: subs.length };
 }
 const NOTICE = {
-  checkin: { title: "Kade's Money Rules", body: 'Time for your daily check-in.' },
-  weekly: { title: "Kade's Money Rules", body: 'Time for your check-in and weekly money check.' },
-  test: { title: "Kade's Money Rules", body: 'Test reminder. Reminders are working.' }
+  morning: { title: "Kade's Money Rules", body: "Good morning. Check today's goals. If it is optional, it waits.", url: '/#goals' },
+  checkin: { title: "Kade's Money Rules", body: 'Time for your daily check-in.', url: '/#checkin' },
+  weekly: { title: "Kade's Money Rules", body: 'Time for your check-in and weekly money check.', url: '/#weekly' },
+  test: { title: "Kade's Money Rules", body: 'Test reminder. Reminders are working.', url: '/' }
 };
 
 /* ---------- scheduled work ---------- */
@@ -279,9 +280,14 @@ async function scheduled(env, host) {
   const row = await env.DB.prepare('SELECT json FROM app_state WHERE id = 1').first(); if (!row) return;
   let st; try { st = JSON.parse(row.json); } catch (e) { return; }
   const set = st.settings || {}; if (!set.remindersOn) return;
-  const t = laParts(now); const rm = toMin(set.reminderTime); if (rm === null) return;
-  const since = t.min - rm; if (since < 0 || since >= 15) return;
+  const t = laParts(now);
   if (inQuiet(t.min, toMin(set.quietStart), toMin(set.quietEnd))) return;
+  const mm = toMin(set.morningTime || '09:00');
+  if (set.morningOn !== false && mm !== null && t.min - mm >= 0 && t.min - mm < 15 && (await getMeta(env, 'notified_morning')) !== t.date) {
+    await setMeta(env, 'notified_morning', t.date); await pushAll(env, 'morning', host); return;
+  }
+  const rm = toMin(set.reminderTime); if (rm === null) return;
+  const since = t.min - rm; if (since < 0 || since >= 15) return;
   if ((await getMeta(env, 'notified_day')) === t.date) return;
   const doneToday = (st.checkins || []).some(c => c.date === t.date);
   const ws = KMR.weekStart(t.date);
