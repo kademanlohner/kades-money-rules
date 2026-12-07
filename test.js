@@ -264,7 +264,9 @@ function base() {
   const w = K.weeklyGoals(s, '2026-12-07');
   t('weekly: essentials within amount', w.goals.find(g => g.id === 'essentials').state === 'done' && w.goals.find(g => g.id === 'essentials').note === '$60 of $150', w.goals);
   t('weekly: optional $ shown during reset', w.goals.find(g => g.id === 'optional').state === 'missed');
-  t('weekly: check-ins counted from reset start (not before)', w.goals.find(g => g.id === 'checkins').note === '1 of 1 days so far', w.goals.find(g => g.id === 'checkins'));
+  t('weekly: check-ins counted from reset start (not before)', w.goals.find(g => g.id === 'checkins').note === '1 of 2 days so far', w.goals.find(g => g.id === 'checkins'));
+  const s3 = K.blankState(); s3.reset.startDate = '2026-12-07';
+  t('weekly: days before the reset are not counted', K.weeklyGoals(s3, '2026-12-07').goals.find(g => g.id === 'checkins').note === '0 of 1 days so far');
   const s2 = K.blankState(); s2.reset.startDate = '2026-12-06';
   t('weekly: missing essentials amount asks to set it, never assumes', K.weeklyGoals(s2, '2026-12-07').goals.find(g => g.id === 'essentials').state === 'open');
 }
